@@ -1,0 +1,11 @@
+# Android SDK, AVD images, runtime state, and logs
+sdk/
+avd/
+.android/
+tmp/
+*.log
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
