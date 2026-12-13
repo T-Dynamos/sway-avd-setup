@@ -71,19 +71,36 @@ def compute_aligned_pos(
     return target_x, target_y
 
 
-def sync_windows(gap: int, floated_main_ids: set[int]) -> None:
-    """Ensure main window floats on launch, move toolbar to same workspace, and align."""
+def sync_windows(
+    gap: int,
+    pad_y: int,
+    pad_right: int,
+    initialized_main_ids: set[int],
+) -> None:
+    """Float, size, and position main window on launch; keep toolbar on same workspace and aligned."""
     tree = get_tree()
     main_hit, tool_hit = find_emulator_windows(tree)
     if main_hit:
-        main_node, _ = main_hit
+        main_node, main_ws = main_hit
         main_id = main_node["id"]
-        if main_id not in floated_main_ids:
-            floated_main_ids.add(main_id)
-            if main_node.get("type") != "floating_con":
-                subprocess.run(["swaymsg", f"[con_id={main_id}] floating enable"], capture_output=True, text=True)
-                tree = get_tree()
-                main_hit, tool_hit = find_emulator_windows(tree)
+        if main_id not in initialized_main_ids:
+            initialized_main_ids.add(main_id)
+            ws_rect = main_ws["rect"]
+            m_rect = main_node["rect"]
+            target_h = max(200, ws_rect["height"] - 2 * pad_y)
+            aspect = (m_rect["width"] / m_rect["height"]) if m_rect["height"] > 0 else 0.45
+            target_w = max(150, round(target_h * aspect))
+            target_x = max(ws_rect["x"], ws_rect["x"] + ws_rect["width"] - target_w - pad_right)
+            target_y = ws_rect["y"] + max(0, (ws_rect["height"] - target_h) // 2)
+
+            init_cmd = (
+                f"[con_id={main_id}] floating enable, "
+                f"resize set width {target_w} px height {target_h} px, "
+                f"move absolute position {target_x} {target_y}"
+            )
+            subprocess.run(["swaymsg", init_cmd], capture_output=True, text=True)
+            tree = get_tree()
+            main_hit, tool_hit = find_emulator_windows(tree)
 
     if not main_hit or not tool_hit:
         return
@@ -117,13 +134,15 @@ def sync_windows(gap: int, floated_main_ids: set[int]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Keep Android Emulator toolbar on the same Sway workspace and aligned.")
     parser.add_argument("--gap", type=int, default=6, help="Pixel gap between main window and toolbar (default: 6)")
+    parser.add_argument("--pad-y", type=int, default=24, help="Top/bottom workspace padding on launch (default: 24)")
+    parser.add_argument("--pad-right", type=int, default=20, help="Right-edge padding on launch (default: 20)")
     args = parser.parse_args()
 
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    floated_main_ids: set[int] = set()
+    initialized_main_ids: set[int] = set()
 
     try:
-        sync_windows(args.gap, floated_main_ids)
+        sync_windows(args.gap, args.pad_y, args.pad_right, initialized_main_ids)
     except Exception:
         pass
 
@@ -147,10 +166,10 @@ def main() -> int:
                 except json.JSONDecodeError:
                     continue
                 if event.get("change") in ("move", "new", "floating", "title", "focus"):
-                    sync_windows(args.gap, floated_main_ids)
+                    sync_windows(args.gap, args.pad_y, args.pad_right, initialized_main_ids)
             else:
                 # Also catch floating mouse-drags that don't emit a Sway window event.
-                sync_windows(args.gap, floated_main_ids)
+                sync_windows(args.gap, args.pad_y, args.pad_right, initialized_main_ids)
     except KeyboardInterrupt:
         pass
     finally:
