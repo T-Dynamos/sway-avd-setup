@@ -98,7 +98,8 @@ AVDMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
 if [[ -d "$ANDROID_AVD_HOME/${AVD_NAME}.avd" ]]; then
   log "AVD '$AVD_NAME' already exists at $ANDROID_AVD_HOME/${AVD_NAME}.avd"
 else
-  DEVICE_PROFILE="medium_phone"
+  DEVICE_PROFILE="$("$AVDMANAGER" list device -c | grep -E '^pixel_[0-9]+$' | sort -V | tail -n 1 || true)"
+  DEVICE_PROFILE="${DEVICE_PROFILE:-pixel}"
   AVD_SYS_IMG="${SYS_IMG//\//;}"
   log "Creating AVD '$AVD_NAME' (device: $DEVICE_PROFILE, image: $AVD_SYS_IMG)..."
   echo "no" | "$AVDMANAGER" create avd \
@@ -125,8 +126,7 @@ if [[ -f "$CONFIG_INI" ]]; then
   set_kv "hw.keyboard" "yes"
   set_kv "hw.cpu.ncore" "16"
   set_kv "hw.ramSize" "8192"
-  set_kv "showDeviceFrame" "no"
-  set_kv "skin.path" "_no_skin"
+  set_kv "showDeviceFrame" "yes"
 fi
 
 # 9. Write env.sh and start-android.sh helper scripts
