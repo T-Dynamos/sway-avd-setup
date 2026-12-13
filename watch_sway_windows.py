@@ -9,6 +9,7 @@ import select
 import signal
 import subprocess
 import sys
+import time
 from typing import Any
 
 MAIN_PREFIX = "Android Emulator - "
@@ -76,16 +77,19 @@ def sync_windows(
     pad_top: int,
     pad_bottom: int,
     pad_right: int,
-    initialized_main_ids: set[int],
+    launch_lock_until: dict[int, float],
 ) -> None:
-    """Float, size, and position main window on launch; keep toolbar on same workspace and aligned."""
+    """Float, size, and position main window during launch settle; keep toolbar aligned."""
     tree = get_tree()
     main_hit, tool_hit = find_emulator_windows(tree)
     if main_hit:
         main_node, main_ws = main_hit
         main_id = main_node["id"]
-        if main_id not in initialized_main_ids:
-            initialized_main_ids.add(main_id)
+        now = time.monotonic()
+        if main_id not in launch_lock_until:
+            launch_lock_until[main_id] = now + 3.0
+
+        if now <= launch_lock_until[main_id]:
             ws_rect = main_ws["rect"]
             m_rect = main_node["rect"]
             target_h = max(200, ws_rect["height"] - pad_top - pad_bottom)
@@ -94,14 +98,22 @@ def sync_windows(
             target_x = max(ws_rect["x"], ws_rect["x"] + ws_rect["width"] - target_w - pad_right)
             target_y = ws_rect["y"] + pad_top
 
-            init_cmd = (
-                f"[con_id={main_id}] floating enable, "
-                f"resize set width {target_w} px height {target_h} px, "
-                f"move absolute position {target_x} {target_y}"
+            settled = (
+                main_node.get("type") == "floating_con"
+                and abs(m_rect["x"] - target_x) <= 2
+                and abs(m_rect["y"] - target_y) <= 2
+                and abs(m_rect["width"] - target_w) <= 2
+                and abs(m_rect["height"] - target_h) <= 2
             )
-            subprocess.run(["swaymsg", init_cmd], capture_output=True, text=True)
-            tree = get_tree()
-            main_hit, tool_hit = find_emulator_windows(tree)
+            if not settled:
+                init_cmd = (
+                    f"[con_id={main_id}] floating enable, "
+                    f"resize set width {target_w} px height {target_h} px, "
+                    f"move absolute position {target_x} {target_y}"
+                )
+                subprocess.run(["swaymsg", init_cmd], capture_output=True, text=True)
+                tree = get_tree()
+                main_hit, tool_hit = find_emulator_windows(tree)
 
     if not main_hit or not tool_hit:
         return
@@ -141,10 +153,10 @@ def main() -> int:
     args = parser.parse_args()
 
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    initialized_main_ids: set[int] = set()
+    launch_lock_until: dict[int, float] = {}
 
     try:
-        sync_windows(args.gap, args.pad_top, args.pad_bottom, args.pad_right, initialized_main_ids)
+        sync_windows(args.gap, args.pad_top, args.pad_bottom, args.pad_right, launch_lock_until)
     except Exception:
         pass
 
@@ -168,10 +180,10 @@ def main() -> int:
                 except json.JSONDecodeError:
                     continue
                 if event.get("change") in ("move", "new", "floating", "title", "focus"):
-                    sync_windows(args.gap, args.pad_top, args.pad_bottom, args.pad_right, initialized_main_ids)
+                    sync_windows(args.gap, args.pad_top, args.pad_bottom, args.pad_right, launch_lock_until)
             else:
                 # Also catch floating mouse-drags that don't emit a Sway window event.
-                sync_windows(args.gap, args.pad_top, args.pad_bottom, args.pad_right, initialized_main_ids)
+                sync_windows(args.gap, args.pad_top, args.pad_bottom, args.pad_right, launch_lock_until)
     except KeyboardInterrupt:
         pass
     finally:
